@@ -3492,13 +3492,14 @@ https://t.me/grup_dua" class="nb-input w-full px-3 py-2 text-xs font-mono-code">
       `).join('');
     };
 
-    document.getElementById('ticket-form').addEventListener('submit', (e) => {
+    document.getElementById('ticket-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const subject = document.getElementById('tkt-subject').value.trim();
       const category = document.getElementById('tkt-category').value;
       const message = document.getElementById('tkt-message').value.trim();
       if (!subject || !message) return;
-      state.tickets.unshift({
+
+      let newTicket = {
         id: 'TKT-' + Math.floor(105 + Math.random() * 900),
         username: state.currentUser?.username || 'budi_user',
         subject,
@@ -3507,7 +3508,34 @@ https://t.me/grup_dua" class="nb-input w-full px-3 py-2 text-xs font-mono-code">
         reply: '',
         repliedAt: '',
         status: 'Menunggu'
-      });
+      };
+
+      if (apiOnline && getAuthToken()) {
+        try {
+          const res = await apiRequest('/api/tickets', {
+            method: 'POST',
+            body: JSON.stringify({ subject, category, message }),
+          });
+          if (res.ticket) {
+            newTicket = {
+              id: `TKT-${res.ticket.id}`,
+              dbId: res.ticket.id,
+              username: state.currentUser?.username || 'user',
+              subject: res.ticket.subject,
+              category: res.ticket.category,
+              message: res.ticket.message,
+              reply: res.ticket.reply || '',
+              repliedAt: '',
+              status: 'Menunggu'
+            };
+          }
+        } catch (err) {
+          showToast('Gagal Kirim Tiket', err.message, 'bg-[#FF5D8F]');
+          return;
+        }
+      }
+
+      state.tickets.unshift(newTicket);
       document.getElementById('ticket-form').reset();
       saveState();
       renderTickets();
@@ -3653,26 +3681,49 @@ https://t.me/grup_dua" class="nb-input w-full px-3 py-2 text-xs font-mono-code">
       `).join('');
 
       document.querySelectorAll('[data-adm-addbal]').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           const u = state.users.find(x => x.id === Number(btn.dataset.admAddbal));
-          if (u) {
+          if (!u) return;
+          if (apiOnline && getAuthToken()) {
+            try {
+              const res = await apiRequest(`/api/admin/users/${u.id}/balance`, {
+                method: 'POST',
+                body: JSON.stringify({ amount: 50000 }),
+              });
+              u.balance = res.user.balance;
+            } catch (err) {
+              showToast('Gagal Tambah Saldo', err.message, 'bg-[#FF5D8F]');
+              return;
+            }
+          } else {
             u.balance += 50000;
-            renderAdminPanel();
-            saveState();
-            showToast('Saldo Ditambahkan', `Saldo ${u.username} +Rp 50.000`, 'bg-[#A3E635]');
           }
+          renderAdminPanel();
+          saveState();
+          showToast('Saldo Ditambahkan', `Saldo ${u.username} +Rp 50.000`, 'bg-[#A3E635]');
         });
       });
 
       document.querySelectorAll('[data-adm-toggle-user]').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           const u = state.users.find(x => x.id === Number(btn.dataset.admToggleUser));
-          if (u) {
-            u.status = u.status === 'Aktif' ? 'Suspend' : 'Aktif';
-            renderAdminPanel();
-            saveState();
-            showToast('Status User Diubah', `${u.username} sekarang ${u.status}`, 'bg-[#FFE600]');
+          if (!u) return;
+          const nextActive = u.status !== 'Aktif';
+          if (apiOnline && getAuthToken()) {
+            try {
+              await apiRequest(`/api/admin/users/${u.id}/status`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status: nextActive ? 'active' : 'suspended' }),
+              });
+            } catch (err) {
+              showToast('Gagal Ubah Status', err.message, 'bg-[#FF5D8F]');
+              return;
+            }
           }
+          u.status = nextActive ? 'Aktif' : 'Suspend';
+          renderAdminPanel();
+          saveState();
+          showToast('Status User Diubah', `${u.username} sekarang ${u.status}`, 'bg-[#FFE600]');
         });
       });
 
@@ -3694,28 +3745,42 @@ https://t.me/grup_dua" class="nb-input w-full px-3 py-2 text-xs font-mono-code">
       `).join('');
 
       document.querySelectorAll('[data-adm-dep-ok]').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           const dep = state.adminDeposits.find(x => x.id === btn.dataset.admDepOk);
-          if (dep && dep.status === 'Menunggu') {
-            dep.status = 'Sukses';
-            const u = state.users.find(x => x.username === dep.username);
-            if (u) u.balance += dep.amount;
-            renderAdminPanel();
-            saveState();
-            showToast('Deposit Disetujui', `${dep.id} (+${formatIDR(dep.amount)}) masuk ke ${dep.username}`, 'bg-[#A3E635]');
+          if (!dep || dep.status !== 'Menunggu') return;
+          if (apiOnline && getAuthToken() && dep.dbId) {
+            try {
+              await apiRequest(`/api/admin/deposits/${dep.dbId}/approve`, { method: 'POST' });
+            } catch (err) {
+              showToast('Gagal Setujui Deposit', err.message, 'bg-[#FF5D8F]');
+              return;
+            }
           }
+          dep.status = 'Sukses';
+          const u = state.users.find(x => x.username === dep.username);
+          if (u) u.balance += dep.amount;
+          renderAdminPanel();
+          saveState();
+          showToast('Deposit Disetujui', `${dep.id} (+${formatIDR(dep.amount)}) masuk ke ${dep.username}`, 'bg-[#A3E635]');
         });
       });
 
       document.querySelectorAll('[data-adm-dep-no]').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           const dep = state.adminDeposits.find(x => x.id === btn.dataset.admDepNo);
-          if (dep && dep.status === 'Menunggu') {
-            dep.status = 'Canceled';
-            renderAdminPanel();
-            saveState();
-            showToast('Deposit Ditolak', `${dep.id} ditolak.`, 'bg-[#FF5D8F]');
+          if (!dep || dep.status !== 'Menunggu') return;
+          if (apiOnline && getAuthToken() && dep.dbId) {
+            try {
+              await apiRequest(`/api/admin/deposits/${dep.dbId}/reject`, { method: 'POST' });
+            } catch (err) {
+              showToast('Gagal Tolak Deposit', err.message, 'bg-[#FF5D8F]');
+              return;
+            }
           }
+          dep.status = 'Canceled';
+          renderAdminPanel();
+          saveState();
+          showToast('Deposit Ditolak', `${dep.id} ditolak.`, 'bg-[#FF5D8F]');
         });
       });
 
@@ -3738,14 +3803,26 @@ https://t.me/grup_dua" class="nb-input w-full px-3 py-2 text-xs font-mono-code">
       }).join('');
 
       document.querySelectorAll('[data-adm-toggle-svc]').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           const svc = state.services.find(x => x.service === Number(btn.dataset.admToggleSvc));
-          if (svc) {
-            svc.active = svc.active === false ? true : false;
-            renderAdminPanel();
-            saveState();
-            showToast('Layanan Diperbarui', `#${svc.service} ${svc.active ? 'diaktifkan' : 'dinonaktifkan'}.`, 'bg-[#FFE600]');
+          if (!svc) return;
+          const nextActive = svc.active === false;
+          if (apiOnline && getAuthToken()) {
+            try {
+              await apiRequest(`/api/admin/services/${svc.service}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ is_active: nextActive }),
+              });
+            } catch (err) {
+              showToast('Gagal Update Layanan', err.message, 'bg-[#FF5D8F]');
+              return;
+            }
           }
+          svc.active = nextActive;
+          renderAdminPanel();
+          renderServices();
+          saveState();
+          showToast('Layanan Diperbarui', `#${svc.service} ${svc.active ? 'diaktifkan' : 'dinonaktifkan'}.`, 'bg-[#FFE600]');
         });
       });
 
@@ -3766,17 +3843,27 @@ https://t.me/grup_dua" class="nb-input w-full px-3 py-2 text-xs font-mono-code">
       `).join('');
 
       document.querySelectorAll('[data-adm-complete]').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           const o = state.orders.find(x => x.order === Number(btn.dataset.admComplete));
-          if (o) {
-            o.status = 'Completed';
-            o.remains = 0;
-            saveState();
-            renderAdminPanel();
-            renderHistory();
-            renderDashboard();
-            showToast('Order Diselesaikan', `Order #${o.order} ditandai Completed.`, 'bg-[#A3E635]');
+          if (!o) return;
+          if (apiOnline && getAuthToken() && o.id) {
+            try {
+              await apiRequest(`/api/admin/orders/${o.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status: 'Completed', remains: 0 }),
+              });
+            } catch (err) {
+              showToast('Gagal Update Order', err.message, 'bg-[#FF5D8F]');
+              return;
+            }
           }
+          o.status = 'Completed';
+          o.remains = 0;
+          saveState();
+          renderAdminPanel();
+          renderHistory();
+          renderDashboard();
+          showToast('Order Diselesaikan', `Order #${o.order} ditandai Completed.`, 'bg-[#A3E635]');
         });
       });
 
@@ -3838,6 +3925,22 @@ https://t.me/grup_dua" class="nb-input w-full px-3 py-2 text-xs font-mono-code">
               }
               const tkt = state.tickets.find(x => x.id === tid);
               if (tkt) {
+                if (apiOnline && getAuthToken() && tkt.dbId) {
+                  apiRequest(`/api/admin/tickets/${tkt.dbId}/reply`, {
+                    method: 'POST',
+                    body: JSON.stringify({ reply: replyText, status: 'Sudah dibalas' }),
+                  }).then(() => {
+                    tkt.reply = replyText;
+                    tkt.status = 'Dibalas';
+                    tkt.repliedAt = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+                    saveState();
+                    renderAdminPanel();
+                    renderTickets();
+                    if (typeof renderStatistik === 'function') renderStatistik();
+                    showToast('Balasan Terkirim', `Tiket ${tkt.id} telah dibalas.`, 'bg-[#A3E635]');
+                  }).catch(err => showToast('Gagal Balas Tiket', err.message, 'bg-[#FF5D8F]'));
+                  return;
+                }
                 tkt.reply = replyText;
                 tkt.status = 'Dibalas';
                 tkt.repliedAt = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
@@ -3880,8 +3983,20 @@ https://t.me/grup_dua" class="nb-input w-full px-3 py-2 text-xs font-mono-code">
       });
     });
 
-    document.getElementById('adm-save-margin-btn').addEventListener('click', () => {
+    document.getElementById('adm-save-margin-btn').addEventListener('click', async () => {
       const val = Math.max(0, Math.min(200, Number(document.getElementById('adm-margin-input').value) || 0));
+      if (apiOnline && getAuthToken()) {
+        try {
+          await apiRequest('/api/admin/settings/margin', {
+            method: 'PUT',
+            body: JSON.stringify({ markup_percent: val, recalculate: true }),
+          });
+          await hydrateFromApi();
+        } catch (err) {
+          showToast('Gagal Simpan Margin', err.message, 'bg-[#FF5D8F]');
+          return;
+        }
+      }
       state.markupPercent = val;
       document.getElementById('markup-slider').value = Math.min(100, val);
       document.getElementById('markup-value').textContent = `+${val}%`;
@@ -3893,7 +4008,28 @@ https://t.me/grup_dua" class="nb-input w-full px-3 py-2 text-xs font-mono-code">
       showToast('Margin Diperbarui', `Margin jual global diatur ke +${val}%`, 'bg-[#A3E635]');
     });
 
-    document.getElementById('admin-sync-api-btn').addEventListener('click', () => {
+    document.getElementById('admin-sync-api-btn').addEventListener('click', async () => {
+      const btn = document.getElementById('admin-sync-api-btn');
+      if (apiOnline && getAuthToken()) {
+        btn.disabled = true;
+        const origHtml = btn.innerHTML;
+        btn.textContent = 'Menyinkronkan...';
+        try {
+          const res = await apiRequest('/api/admin/services/sync', {
+            method: 'POST',
+            body: JSON.stringify({ markup_percent: state.markupPercent }),
+          });
+          await hydrateFromApi();
+          showToast('Sinkronisasi API v2 Berhasil', res.message || `${state.services.length} layanan dimuat.`, 'bg-[#A3E635]');
+        } catch (err) {
+          showToast('Gagal Sync BuzzerPanel', err.message, 'bg-[#FF5D8F]');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+          if (window.lucide) window.lucide.createIcons();
+        }
+        return;
+      }
       showToast('Sinkronisasi API v2', `${state.services.length} layanan berhasil disinkronkan dari BuzzerPanel.`, 'bg-[#FFE600]');
     });
 
